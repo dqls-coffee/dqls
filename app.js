@@ -311,7 +311,7 @@
     };
   }
 
-  function deliverForm(o) {
+  function deliverForm(o, boss) {
     var h = {};
     openModal(
       '<h3>Delivered · ' + esc(o.orderNo) + '</h3><div class="muted">' + esc(o.customer) + '</div>' +
@@ -320,7 +320,7 @@
       '<label>Payment</label><select id="pay">' +
         PAYMENT_METHODS.map(function (m) { return '<option>' + esc(m) + '</option>'; }).join('') + '</select>' +
       '<div id="amtBox"><label>Amount paid (LKR)</label><input id="amt" type="number" inputmode="decimal" min="0" step="any" placeholder="e.g. 12500"></div>' +
-      photoField(true) +
+      photoField(!boss) +
       '<div class="err" id="ferr"></div>' +
       '<div class="btns"><button class="btn ghost" id="cancel">Back</button><button class="btn green" id="ok">Confirm delivery</button></div>',
       function (ov) {
@@ -334,15 +334,15 @@
           var method = pay.value, amount = $('#amt', ov).value.trim();
           if (method !== 'Not paid' && !(Number(amount) > 0)) return ($('#ferr', ov).textContent = 'Enter the amount paid.');
           if (h.busy) return ($('#ferr', ov).textContent = 'Photo is still processing…');
-          if (!h.photo) return ($('#ferr', ov).textContent = 'Take a delivery photo.');
+          if (!h.photo && !boss) return ($('#ferr', ov).textContent = 'Take a delivery photo.');
           closeModal();
-          submitStatus({ orderNo: o.orderNo, status: 'Delivered', receiverName: recv, photo: h.photo,
+          (boss ? adminDeliver : submitStatus)({ orderNo: o.orderNo, status: 'Delivered', receiverName: recv, photo: h.photo,
             paymentMethod: method, paymentAmount: method === 'Not paid' ? '' : amount });
         };
       });
   }
 
-  function failForm(o) {
+  function adminDeliver(a) { toast('Saving…'); api('updateStatus', a).then(function () { toast('Delivered ✓'); loadAdmin(); }).catch(function (e) { toast(e.message, 4000); }); } function failForm(o) {
     var h = {};
     openModal(
       '<h3>Failed · ' + esc(o.orderNo) + '</h3><div class="muted">' + esc(o.customer) + '</div>' +
@@ -531,7 +531,7 @@
       '</dl>' +
       (o.hasPhoto ? '<div class="btns"><button class="btn ghost" id="ph">📷 Show proof photo</button></div><div id="phbox"></div>' : '') +
       '<div class="btns"><button class="btn ghost" id="hist">History</button></div><div id="histbox"></div>' +
-      (editable ? '<div class="btns"><button class="btn" id="edit">' + (o.status === 'Failed' ? 'Edit / re-assign' : 'Edit order') + '</button></div>' +
+      ((o.status === 'Assigned' || o.status === 'Picked up') ? '<div class="btns"><button class="btn green" id="markDone">✓ Mark as delivered</button></div>' : '') + (editable ? '<div class="btns"><button class="btn" id="edit">' + (o.status === 'Failed' ? 'Edit / re-assign' : 'Edit order') + '</button></div>' +
                   '<div class="btns"><button class="btn ghost" id="cancelOrder" style="color:var(--red)">Cancel order</button></div>' : '') +
       (o.status === 'Cancelled' && state.user.role === 'admin' ? '<div class="btns"><button class="btn red" id="deleteOrder">Delete permanently</button></div>' : '') +
       '<div class="btns"><button class="btn ghost" id="close">Close</button></div>',
@@ -557,7 +557,7 @@
             }).join('') + '</div>';
           }).catch(function (e) { hist.disabled = false; toast(e.message); });
         };
-        var edit = $('#edit', ov);
+        var md = $('#markDone', ov); if (md) md.onclick = function () { deliverForm(o, true); }; var edit = $('#edit', ov);
         if (edit) edit.onclick = function () { orderForm(o); };
         var del = $('#deleteOrder', ov);
         if (del) del.onclick = function () {
