@@ -15,7 +15,7 @@
     admin: null,                     // admin data from server
     driver: load(LS.driverCache),    // driver data (cached for offline)
     filter: 'active', search: '', driverFilter: '',
-    modalOpen: false, syncing: false
+    modalOpen: false, syncing: false, view: 'orders'
   };
 
   // ---------- Small helpers ----------
@@ -186,17 +186,17 @@
   function headerHtml(title) {
     return '<header><div style="flex:1"><h1>' + esc(title) + '</h1><div class="who">' +
       esc(state.user.name) + ' · ' + esc(state.user.role === 'manager' ? 'Operations Manager' : state.user.role) + '</div></div>' +
-      '<button id="refresh">Refresh</button><button id="logout">Log out</button></header>';
+      (state.user.role === 'manager' ? '<button id="switch">' + (state.view === 'deliveries' ? 'Orders' : 'My deliveries') + '</button>' : '') + '<button id="refresh">Refresh</button><button id="logout">Log out</button></header>';
   }
   function bindHeader(refreshFn) {
     $('#refresh').onclick = refreshFn;
-    $('#logout').onclick = logout;
+    $('#logout').onclick = logout; var sw = $('#switch'); if (sw) sw.onclick = function () { state.view = state.view === 'deliveries' ? 'orders' : 'deliveries'; start(); };
   }
 
   // ======================================================
   // DRIVER
   // ======================================================
-  function queue() { return load(LS.queue) || []; }
+  function inDriverView() { return state.user.role === 'driver' || state.view === 'deliveries'; } function queue() { return load(LS.queue) || []; }
   function setQueue(q) { return save(LS.queue, q); }
 
   function pendingFor(orderNo) {
@@ -673,7 +673,7 @@
   // ======================================================
   function start() {
     if (!state.user || !state.user.role) return renderLogin();
-    if (state.user.role !== 'driver') {
+    if (!inDriverView()) {
       app.innerHTML = headerHtml('DQLS Admin') + '<main><div class="spinner">Loading orders…</div></main>';
       bindHeader(loadAdmin);
       loadAdmin();
@@ -687,17 +687,17 @@
     if (!state.user || !state.user.role || state.modalOpen || document.hidden) return;
     var active = document.activeElement;
     if (active && /INPUT|TEXTAREA|SELECT/.test(active.tagName)) return; // don't interrupt typing
-    if (state.user.role !== 'driver') loadAdmin();
+    if (!inDriverView()) loadAdmin();
     else flushQueue().then(loadDriver);
   }
 
   setInterval(autoRefresh, REFRESH_MS);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) autoRefresh(); });
   window.addEventListener('online', function () {
-    if (state.user && state.user.role === 'driver') flushQueue().then(loadDriver);
+    if (state.user && state.user.role && inDriverView()) flushQueue().then(loadDriver);
   });
   window.addEventListener('offline', function () {
-    if (state.user && state.user.role === 'driver' && !state.modalOpen) renderDriver(true);
+    if (state.user && state.user.role && inDriverView() && !state.modalOpen) renderDriver(true);
   });
 
   if ('serviceWorker' in navigator) {
