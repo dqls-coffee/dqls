@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>DQLS Orders</title>
+  <meta name="theme-color" content="#3b2a1e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="DQLS">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <style>
+    :root {
+      --brown: #3b2a1e; --brown-2: #5a4232; --cream: #f6f1ea; --card: #ffffff;
+      --text: #22180f; --muted: #7a6a5c; --line: #e6ddd2;
+      --blue: #2563eb; --amber: #b45309; --green: #15803d; --red: #b91c1c; --grey: #6b7280;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; background: var(--cream); color: var(--text);
+      font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { padding-bottom: env(safe-area-inset-bottom); }
+    button, input, select, textarea { font: inherit; }
+    header { position: sticky; top: 0; z-index: 5; background: var(--brown); color: #fff;
+      padding: calc(10px + env(safe-area-inset-top)) 16px 10px; display: flex; align-items: center; gap: 10px; }
+    header h1 { font-size: 18px; margin: 0; flex: 1; }
+    header .who { font-size: 13px; opacity: .8; }
+    header button { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.35);
+      border-radius: 10px; padding: 6px 10px; font-size: 14px; }
+    main { max-width: 760px; margin: 0 auto; padding: 14px; }
+    .banner { background: #fff7e6; border: 1px solid #f3d9a4; color: #7a4b00; border-radius: 10px;
+      padding: 10px 12px; margin-bottom: 12px; font-size: 14px; }
+    .banner.offline { background: #fee2e2; border-color: #fecaca; color: var(--red); }
+    .section-title { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+      margin: 18px 4px 8px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 14px; margin-bottom: 10px; }
+    .card.tap { cursor: pointer; }
+    .row { display: flex; align-items: center; gap: 8px; }
+    .space { flex: 1; }
+    .ono { font-weight: 700; font-size: 15px; }
+    .cust { font-size: 17px; font-weight: 600; margin: 6px 0 2px; }
+    .muted { color: var(--muted); font-size: 14px; }
+    .small { font-size: 13px; }
+    .items { margin: 8px 0; padding: 8px 10px; background: var(--cream); border-radius: 10px; font-size: 15px; }
+    .items div { display: flex; justify-content: space-between; gap: 10px; }
+    .badge { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 99px; color: #fff; white-space: nowrap; }
+    .b-New { background: var(--grey); } .b-Assigned { background: var(--blue); }
+    .b-Picked { background: var(--amber); } .b-Delivered { background: var(--green); }
+    .b-Failed { background: var(--red); } .b-Cancelled { background: #9ca3af; }
+    .b-Pending { background: #a16207; }
+    a.link { color: var(--blue); text-decoration: none; }
+    .btns { display: flex; gap: 8px; margin-top: 10px; }
+    .btn { flex: 1; border: 0; border-radius: 12px; padding: 13px 12px; font-weight: 600; font-size: 16px;
+      color: #fff; background: var(--brown); }
+    .btn.blue { background: var(--blue); } .btn.green { background: var(--green); }
+    .btn.red { background: var(--red); } .btn.amber { background: var(--amber); }
+    .btn.ghost { background: #fff; color: var(--text); border: 1px solid var(--line); }
+    .btn:disabled { opacity: .5; }
+    .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+    .chip { border: 1px solid var(--line); background: #fff; border-radius: 99px; padding: 7px 12px;
+      font-size: 14px; white-space: nowrap; color: var(--text); }
+    .chip.on { background: var(--brown); color: #fff; border-color: var(--brown); }
+    .toolbar { display: flex; gap: 8px; margin: 10px 0; }
+    .toolbar input, .toolbar select { flex: 1; min-width: 0; }
+    input, select, textarea { width: 100%; padding: 11px 12px; border: 1px solid var(--line);
+      border-radius: 10px; background: #fff; color: var(--text); font-size: 16px; }
+    textarea { min-height: 70px; resize: vertical; }
+    label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+    .empty { text-align: center; color: var(--muted); padding: 40px 10px; }
+    .login { max-width: 360px; margin: 12vh auto 0; text-align: center; padding: 0 20px; }
+    .login .logo { width: 84px; height: 84px; border-radius: 20px; }
+    .login h2 { margin: 12px 0 4px; }
+    .login input { text-align: center; font-size: 26px; letter-spacing: .3em; margin: 20px 0 12px; }
+    .err { color: var(--red); font-size: 14px; min-height: 20px; }
+    .overlay { position: fixed; inset: 0; background: rgba(20,12,6,.5); z-index: 20; display: flex;
+      align-items: flex-end; justify-content: center; }
+    .sheet { background: var(--cream); width: 100%; max-width: 640px; max-height: 92vh; overflow-y: auto;
+      border-radius: 18px 18px 0 0; padding: 16px 16px calc(20px + env(safe-area-inset-bottom)); }
+    @media (min-width: 700px) { .overlay { align-items: center; } .sheet { border-radius: 18px; } }
+    .sheet h3 { margin: 0; font-size: 19px; }
+    .kv { display: grid; grid-template-columns: 120px 1fr; gap: 6px 10px; font-size: 15px; margin-top: 10px; }
+    .kv dt { color: var(--muted); } .kv dd { margin: 0; word-break: break-word; }
+    .photo-prev { width: 100%; border-radius: 12px; margin-top: 10px; display: block; }
+    .item-row { display: flex; gap: 6px; margin-bottom: 6px; }
+    .item-row input.p { flex: 1; } .item-row input.q { width: 80px; flex: none; }
+    .item-row button { width: 44px; flex: none; border: 1px solid var(--line); background: #fff; border-radius: 10px; }
+    .toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+      background: #111; color: #fff; padding: 10px 16px; border-radius: 10px; z-index: 50; font-size: 15px;
+      max-width: 90vw; text-align: center; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .stat { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 10px; text-align: center; }
+    .stat b { display: block; font-size: 22px; } .stat span { font-size: 12px; color: var(--muted); }
+    .log { font-size: 14px; border-left: 3px solid var(--line); padding-left: 10px; margin-top: 8px; }
+    .log div { margin-bottom: 6px; }
+    .spinner { text-align: center; padding: 40px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div id="app"><div class="spinner">Loading…</div></div>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
