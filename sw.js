@@ -1,6 +1,6 @@
 // DQLS service worker: keeps the app itself available offline.
 // When you change any app file, bump the version so phones pick up the new files.
-var VERSION = 'dqls-v1';
+var VERSION = 'dqls-v2';
 var FILES = ['./', 'index.html', 'app.js', 'config.js', 'manifest.json', 'icon.svg'];
 
 self.addEventListener('install', function (e) {
