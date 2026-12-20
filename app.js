@@ -5,6 +5,7 @@
   var API_URL = (window.DQLS_CONFIG || {}).API_URL;
   var LS = { session: 'dqls_session', queue: 'dqls_queue', driverCache: 'dqls_driver_cache' };
   var REFRESH_MS = 60000;
+  var PAYMENT_METHODS = ['Cash', 'Bank transfer', 'Cheque', 'Not paid'];
   var FAIL_REASONS = ['Customer not available', 'Shop closed', 'Wrong or unclear address',
                       'Customer refused the order', 'Vehicle problem', 'Other'];
 
@@ -55,6 +56,26 @@
     return '<div class="items">' + items.map(function (it) {
       return '<div><span>' + esc(it.product) + '</span><b>× ' + esc(it.qty) + '</b></div>';
     }).join('') + '</div>';
+  }
+  function money(n) {
+    var v = Number(n) || 0;
+    return 'LKR ' + v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  }
+  function paymentText(o) {
+    if (!o.paymentMethod) return '';
+    if (o.paymentMethod === 'Not paid') return 'Not paid';
+    return o.paymentMethod + ' ' + money(o.paymentAmount);
+  }
+  function cashByDriver(orders, day) {
+    var totals = {}, all = 0;
+    orders.forEach(function (o) {
+      if (o.status !== 'Delivered' || o.paymentMethod !== 'Cash') return;
+      if ((o.completedAt || '').slice(0, 10) !== day) return;
+      var a = Number(o.paymentAmount) || 0;
+      totals[o.driver || '—'] = (totals[o.driver || '—'] || 0) + a;
+      all += a;
+    });
+    return { all: all, byDriver: totals };
   }
   function mapsLink(address) {
     return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(address + ', Sri Lanka');
@@ -226,12 +247,16 @@
     });
 
     if (d.doneToday && d.doneToday.length) {
-      html += '<div class="section-title">Done today (' + d.doneToday.length + ')</div>';
+      var myCash = cashByDriver(d.doneToday, (d.doneToday[0].completedAt || '').slice(0, 10)).all;
+      html += '<div class="section-title">Done today (' + d.doneToday.length + ')' +
+        (myCash ? ' · Cash collected ' + money(myCash) : '') + '</div>';
       d.doneToday.forEach(function (o) {
         html += '<div class="card"><div class="row"><span class="ono">' + esc(o.orderNo) + '</span><span class="space"></span>' + badge(o.status) + '</div>' +
           '<div class="cust">' + esc(o.customer) + '</div>' +
           '<div class="muted">' + (o.status === 'Delivered' ? 'Received by ' + esc(o.receiverName) : esc(o.failReason)) +
-          ' · ' + esc(o.completedAt) + '</div></div>';
+          ' · ' + esc(o.completedAt) + '</div>' +
+          (o.status === 'Delivered' && o.paymentMethod ? '<div class="muted">💵 ' + esc(paymentText(o)) + '</div>' : '') +
+          '</div>';
       });
     }
     html += '</main>';
@@ -292,19 +317,27 @@
       '<h3>Delivered · ' + esc(o.orderNo) + '</h3><div class="muted">' + esc(o.customer) + '</div>' +
       itemsHtml(o) +
       '<label>Name of person receiving the order</label><input id="recv" autocomplete="off">' +
+      '<label>Payment</label><select id="pay">' +
+        PAYMENT_METHODS.map(function (m) { return '<option>' + esc(m) + '</option>'; }).join('') + '</select>' +
+      '<div id="amtBox"><label>Amount paid (LKR)</label><input id="amt" type="number" inputmode="decimal" min="0" step="any" placeholder="e.g. 12500"></div>' +
       photoField(true) +
       '<div class="err" id="ferr"></div>' +
       '<div class="btns"><button class="btn ghost" id="cancel">Back</button><button class="btn green" id="ok">Confirm delivery</button></div>',
       function (ov) {
         bindPhoto(ov, h);
+        var pay = $('#pay', ov), amtBox = $('#amtBox', ov);
+        pay.onchange = function () { amtBox.style.display = pay.value === 'Not paid' ? 'none' : ''; };
         $('#cancel', ov).onclick = closeModal;
         $('#ok', ov).onclick = function () {
           var recv = $('#recv', ov).value.trim();
           if (!recv) return ($('#ferr', ov).textContent = 'Enter the receiver’s name.');
+          var method = pay.value, amount = $('#amt', ov).value.trim();
+          if (method !== 'Not paid' && !(Number(amount) > 0)) return ($('#ferr', ov).textContent = 'Enter the amount paid.');
           if (h.busy) return ($('#ferr', ov).textContent = 'Photo is still processing…');
           if (!h.photo) return ($('#ferr', ov).textContent = 'Take a delivery photo.');
           closeModal();
-          submitStatus({ orderNo: o.orderNo, status: 'Delivered', receiverName: recv, photo: h.photo });
+          submitStatus({ orderNo: o.orderNo, status: 'Delivered', receiverName: recv, photo: h.photo,
+            paymentMethod: method, paymentAmount: method === 'Not paid' ? '' : amount });
         };
       });
   }
@@ -421,6 +454,12 @@
         '<div class="stat"><b>' + count(function (o) { return o.status === 'Delivered' && (o.completedAt || '').slice(0, 10) === today; }) + '</b><span>Delivered today</span></div>' +
         '<div class="stat"><b style="color:var(--red)">' + count(function (o) { return o.status === 'Failed'; }) + '</b><span>Failed</span></div>' +
       '</div>' +
+      (function () {
+        var c = cashByDriver(orders, today);
+        if (!c.all) return '';
+        return '<div class="banner" style="margin:10px 0 0">💵 Cash collected today: <b>' + money(c.all) + '</b>' +
+          Object.keys(c.byDriver).map(function (d) { return ' · ' + esc(d) + ': ' + money(c.byDriver[d]); }).join('') + '</div>';
+      })() +
       '<div class="btns"><button class="btn" id="new">+ New order</button></div>' +
       '<div class="toolbar"><input id="search" type="search" placeholder="Search order, customer, address…" value="' + esc(state.search) + '">' +
         '<select id="drv"><option value="">All drivers</option>' + A.drivers.map(function (d) {
@@ -442,6 +481,7 @@
           (o.driver ? '🚚 ' + esc(o.driver) : '<b>No driver</b>') +
           (o.completedAt ? ' · ' + esc(o.status === 'Failed' ? 'failed' : 'done') + ' ' + esc(o.completedAt) : '') +
           (o.hasPhoto ? ' · 📷' : '') +
+          (o.status === 'Delivered' && o.paymentMethod ? ' · 💵 ' + esc(paymentText(o)) : '') +
         '</div></div>';
     });
     html += '<div class="muted small" style="text-align:center;margin:16px 0">Updated ' + esc(A.serverTime) +
@@ -486,12 +526,14 @@
         kv('Picked up', esc(o.pickedUpAt)) +
         kv(o.status === 'Failed' ? 'Failed at' : 'Delivered', esc(o.completedAt)) +
         kv('Received by', esc(o.receiverName)) +
+        kv('Payment', esc(paymentText(o))) +
         kv('Fail reason', esc(o.failReason)) +
       '</dl>' +
       (o.hasPhoto ? '<div class="btns"><button class="btn ghost" id="ph">📷 Show proof photo</button></div><div id="phbox"></div>' : '') +
       '<div class="btns"><button class="btn ghost" id="hist">History</button></div><div id="histbox"></div>' +
       (editable ? '<div class="btns"><button class="btn" id="edit">' + (o.status === 'Failed' ? 'Edit / re-assign' : 'Edit order') + '</button></div>' +
                   '<div class="btns"><button class="btn ghost" id="cancelOrder" style="color:var(--red)">Cancel order</button></div>' : '') +
+      (o.status === 'Cancelled' ? '<div class="btns"><button class="btn red" id="deleteOrder">Delete permanently</button></div>' : '') +
       '<div class="btns"><button class="btn ghost" id="close">Close</button></div>',
       function (ov) {
         $('#close', ov).onclick = closeModal;
@@ -517,6 +559,14 @@
         };
         var edit = $('#edit', ov);
         if (edit) edit.onclick = function () { orderForm(o); };
+        var del = $('#deleteOrder', ov);
+        if (del) del.onclick = function () {
+          if (!confirm('Delete order ' + o.orderNo + ' permanently?\n\nIt will be removed from the sheet together with its history and photo. This cannot be undone.')) return;
+          del.disabled = true; del.textContent = 'Deleting…';
+          api('deleteOrder', { orderNo: o.orderNo }).then(function () {
+            closeModal(); toast('Deleted ' + o.orderNo); loadAdmin();
+          }).catch(function (e) { del.disabled = false; del.textContent = 'Delete permanently'; toast(e.message); });
+        };
         var cancel = $('#cancelOrder', ov);
         if (cancel) cancel.onclick = function () {
           if (!confirm('Cancel order ' + o.orderNo + '? This cannot be undone.')) return;
