@@ -185,7 +185,7 @@
 
   function headerHtml(title) {
     return '<header><div style="flex:1"><h1>' + esc(title) + '</h1><div class="who">' +
-      esc(state.user.name) + ' · ' + esc(state.user.role) + '</div></div>' +
+      esc(state.user.name) + ' · ' + esc(state.user.role === 'manager' ? 'Operations Manager' : state.user.role) + '</div></div>' +
       '<button id="refresh">Refresh</button><button id="logout">Log out</button></header>';
   }
   function bindHeader(refreshFn) {
@@ -533,7 +533,7 @@
       '<div class="btns"><button class="btn ghost" id="hist">History</button></div><div id="histbox"></div>' +
       (editable ? '<div class="btns"><button class="btn" id="edit">' + (o.status === 'Failed' ? 'Edit / re-assign' : 'Edit order') + '</button></div>' +
                   '<div class="btns"><button class="btn ghost" id="cancelOrder" style="color:var(--red)">Cancel order</button></div>' : '') +
-      (o.status === 'Cancelled' ? '<div class="btns"><button class="btn red" id="deleteOrder">Delete permanently</button></div>' : '') +
+      (o.status === 'Cancelled' && state.user.role === 'admin' ? '<div class="btns"><button class="btn red" id="deleteOrder">Delete permanently</button></div>' : '') +
       '<div class="btns"><button class="btn ghost" id="close">Close</button></div>',
       function (ov) {
         $('#close', ov).onclick = closeModal;
@@ -673,7 +673,7 @@
   // ======================================================
   function start() {
     if (!state.user || !state.user.role) return renderLogin();
-    if (state.user.role === 'admin') {
+    if (state.user.role !== 'driver') {
       app.innerHTML = headerHtml('DQLS Admin') + '<main><div class="spinner">Loading orders…</div></main>';
       bindHeader(loadAdmin);
       loadAdmin();
@@ -687,7 +687,7 @@
     if (!state.user || !state.user.role || state.modalOpen || document.hidden) return;
     var active = document.activeElement;
     if (active && /INPUT|TEXTAREA|SELECT/.test(active.tagName)) return; // don't interrupt typing
-    if (state.user.role === 'admin') loadAdmin();
+    if (state.user.role !== 'driver') loadAdmin();
     else flushQueue().then(loadDriver);
   }
 
