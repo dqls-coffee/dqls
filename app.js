@@ -242,7 +242,7 @@
         (o.deliveryDate ? '<div class="muted">Deliver on ' + esc(o.deliveryDate) + '</div>' : '') +
         itemsHtml(o) +
         (o.notes ? '<div class="muted">Note: ' + esc(o.notes) + '</div>' : '') +
-        driverButtons(o, status) +
+        driverButtons(o, status) + (state.user.role === 'manager' ? '<div class="btns"><button class="btn ghost" data-act="open" data-no="' + esc(o.orderNo) + '">Details · History · Edit</button></div>' : '') +
       '</div>';
     });
 
@@ -270,7 +270,7 @@
         var o = d.active.filter(function (x) { return x.orderNo === b.dataset.no; })[0];
         if (b.dataset.act === 'pick') markPicked(o);
         if (b.dataset.act === 'deliver') deliverForm(o);
-        if (b.dataset.act === 'fail') failForm(o);
+        if (b.dataset.act === 'fail') failForm(o); if (b.dataset.act === 'open') { state.openNo = o.orderNo; state.view = 'orders'; start(); }
       };
     });
   }
@@ -423,7 +423,7 @@
 
   function loadAdmin() {
     return api('adminData').then(function (res) {
-      state.admin = res; renderAdmin();
+      state.admin = res; renderAdmin(); if (state.openNo) { var n = state.openNo; state.openNo = null; if (findAdminOrder(n)) orderDetail(n); }
     }).catch(function (e) {
       if (/PIN/.test(e.message)) return logout();
       toast(e.message, 3500);
