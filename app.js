@@ -5,7 +5,7 @@
   var API_URL = (window.DQLS_CONFIG || {}).API_URL;
   var LS = { session: 'dqls_session', queue: 'dqls_queue', driverCache: 'dqls_driver_cache' };
   var REFRESH_MS = 60000;
-  var PAYMENT_METHODS = ['Cash', 'Bank transfer', 'Cheque', 'Not paid'];
+  var PAYMENT_METHODS = ['Cash', 'Not paid'];
   var FAIL_REASONS = ['Customer not available', 'Shop closed', 'Wrong or unclear address',
                       'Customer refused the order', 'Vehicle problem', 'Other'];
 
