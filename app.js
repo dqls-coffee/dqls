@@ -728,7 +728,7 @@
     h += '<div class="btns"><button class="btn" id="addExp">+ Expense</button>' +
       '<button class="btn ghost" id="addCash">Cash handover</button></div>';
     if (state.user.role === 'admin') {
-      h += '<div class="btns"><button class="btn amber" id="approveMoney">To approve' +
+      h += '<div class="btns"><button class="btn amber" id="approveMoney" style="display:none">To approve' +
         (m && m.toApprove ? ' (' + m.toApprove + ')' : '') + '</button>' +
         '<button class="btn ghost" id="limits">Limits</button></div>';
     }
@@ -764,7 +764,7 @@
     closeModal();
     paintMoney();
     flushOutbox().then(function (r) {
-      if (r.sent) toast((item.kind === 'expense' ? 'Expense' : 'Cash handover') + ' sent ✓ — waiting for OK', 3000);
+      if (r.sent) toast((item.kind === 'expense' ? 'Expense' : 'Cash handover') + ' saved ✓', 3000);
       else if (r.offline) toast('No signal — saved on the phone, will be sent automatically', 3500);
     });
   }
