@@ -3,7 +3,7 @@
   'use strict';
 
   var API_URL = (window.DQLS_CONFIG || {}).API_URL;
-  var LS = { session: 'dqls_session', queue: 'dqls_queue', driverCache: 'dqls_driver_cache' };
+  var LS = { session: 'dqls_session', queue: 'dqls_queue', driverCache: 'dqls_driver_cache', outbox: 'dqls_outbox', money: 'dqls_money' };
   var REFRESH_MS = 60000;
   var PAYMENT_METHODS = ['Cash', 'Not paid'];
   var FAIL_REASONS = ['Customer not available', 'Shop closed', 'Wrong or unclear address',
@@ -13,7 +13,7 @@
   var state = {
     user: load(LS.session),          // { name, role, pin }
     admin: null,                     // admin data from server
-    driver: load(LS.driverCache),    // driver data (cached for offline)
+    driver: load(LS.driverCache), money: load(LS.money),    // driver data (cached for offline)
     filter: 'active', search: '', driverFilter: '',
     modalOpen: false, syncing: false, view: 'orders'
   };
@@ -175,10 +175,10 @@
   }
 
   function logout() {
-    if (queue().length && !confirm('Some updates have not been sent yet. Log out anyway? They will be lost.')) return;
+    if ((queue().length || outbox().length) && !confirm('Some updates or expenses have not been sent yet. Log out anyway? They will be lost.')) return;
     localStorage.removeItem(LS.session);
     localStorage.removeItem(LS.driverCache);
-    localStorage.removeItem(LS.queue);
+    localStorage.removeItem(LS.queue); localStorage.removeItem(LS.outbox); localStorage.removeItem(LS.money); state.money = null;
     state.user = null; state.admin = null; state.driver = null;
     renderLogin();
   }
@@ -189,7 +189,7 @@
       (state.user.role === 'manager' ? '<button id="switch">' + (state.view === 'deliveries' ? 'Orders' : 'My deliveries') + '</button>' : '') + '<button id="refresh">Refresh</button><button id="logout">Log out</button></header>';
   }
   function bindHeader(refreshFn) {
-    $('#refresh').onclick = refreshFn;
+    $('#refresh').onclick = function () { refreshFn(); flushOutbox(); loadMoney(); };
     $('#logout').onclick = logout; var sw = $('#switch'); if (sw) sw.onclick = function () { state.view = state.view === 'deliveries' ? 'orders' : 'deliveries'; start(); };
   }
 
@@ -228,7 +228,7 @@
       html += '<div class="banner">' + q.length + ' update(s) waiting to be sent. <a class="link" href="#" id="sync">Send now</a></div>';
     }
 
-    html += '<div class="section-title">To deliver (' + d.active.length + ')</div>';
+    html += moneyHtml(); html += '<div class="section-title">To deliver (' + d.active.length + ')</div>';
     if (!d.active.length) html += '<div class="empty">No deliveries assigned to you right now.</div>';
     d.active.forEach(function (o) {
       var p = pendingFor(o.orderNo);
@@ -261,7 +261,7 @@
     }
     html += '</main>';
     app.innerHTML = html;
-    bindHeader(function () { flushQueue().then(loadDriver); });
+    bindMoney(); bindHeader(function () { flushQueue().then(loadDriver); });
     var sync = $('#sync');
     if (sync) sync.onclick = function (e) { e.preventDefault(); flushQueue().then(loadDriver); };
 
@@ -447,7 +447,7 @@
       return [o.orderNo, o.customer, o.address, o.phone, o.driver, o.itemsText].join(' ').toLowerCase().indexOf(s) >= 0;
     });
 
-    var html = headerHtml('DQLS Admin') + '<main>' +
+    var html = headerHtml('DQLS Admin') + '<main>' + moneyHtml() +
       '<div class="stats">' +
         '<div class="stat"><b>' + count(function (o) { return o.status === 'New'; }) + '</b><span>Not assigned</span></div>' +
         '<div class="stat"><b>' + count(function (o) { return o.status === 'Assigned' || o.status === 'Picked up'; }) + '</b><span>On the way</span></div>' +
@@ -489,7 +489,7 @@
 
     app.innerHTML = html;
     bindHeader(loadAdmin);
-    $('#new').onclick = function () { orderForm(null); };
+    bindMoney(); $('#new').onclick = function () { orderForm(null); };
     var search = $('#search');
     search.oninput = function () {
       state.search = search.value;
@@ -669,10 +669,393 @@
   }
 
   // ======================================================
+  // MONEY: expenses, cash handovers, "My money" card
+  // ======================================================
+  (function addMoneyStyles() {
+    var st = document.createElement('style');
+    st.textContent =
+      '.mgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}' +
+      '.mgrid div{background:var(--cream);border-radius:10px;padding:8px 10px}' +
+      '.mgrid span{display:block;font-size:12px;color:var(--muted)}' +
+      '.mgrid b{font-size:17px}.mgrid b.neg{color:var(--red)}' +
+      '.mgrid i{display:block;font-size:11px;color:var(--muted);font-style:normal}' +
+      '.ro{background:#efe7dc;border-radius:10px;padding:8px 12px;font-size:14px;color:var(--muted);margin-top:8px}';
+    document.head.appendChild(st);
+  })();
+
+  var MONEY_REFRESH_MS = 5 * 60000;
+  var VALIDATION_ERR = /Enter the amount|Write |Choose |Add a receipt|From and To|Missing id|Only Sabina/;
+
+  function outbox() { return load(LS.outbox) || []; }
+  function setOutbox(q) { return save(LS.outbox, q); }
+  function newId(prefix) {
+    return prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  }
+  function opt(v, sel) { return '<option' + (v === sel ? ' selected' : '') + '>' + esc(v) + '</option>'; }
+
+  function loadMoney() {
+    return api('moneyInfo').then(function (r) {
+      state.money = r.money; state.money.loadedAt = Date.now();
+      save(LS.money, state.money);
+      paintMoney();
+    }).catch(function (e) {
+      if (!e.offline && state.money) state.money.error = e.message;
+      paintMoney();
+    });
+  }
+
+  function moneyHtml() {
+    var m = state.money, ob = outbox();
+    var h = '<div class="card" id="money">';
+    if (!m) {
+      h += '<div class="muted">💰 My money — loading…</div>';
+    } else {
+      h += '<div class="row"><b>💰 My money</b><span class="space"></span><span class="muted small">' + esc(m.month || '') + '</span></div>' +
+        '<div class="mgrid">' +
+          '<div><span>Spent this month</span><b>' + money(m.spent) + '</b>' +
+            (m.pending ? '<i>incl. ' + money(m.pending) + ' waiting for OK</i>' : '') + '</div>' +
+          '<div><span>Monthly limit</span><b>' + (m.limit ? money(m.limit) : 'Not set') + '</b></div>' +
+          '<div><span>Left</span><b' + (m.left != null && m.left < 0 ? ' class="neg"' : '') + '>' +
+            (m.left == null ? '—' : money(m.left)) + '</b></div>' +
+          '<div><span>Cash on hand</span><b' + (m.cash < 0 ? ' class="neg"' : '') + '>' + money(m.cash) + '</b>' +
+            (m.pendingCash ? '<i>incl. handovers waiting for OK</i>' : '') + '</div>' +
+        '</div>';
+    }
+    if (ob.length) {
+      h += '<div class="banner" style="margin:10px 0 0">' + ob.length + (ob.length > 1 ? ' entries' : ' entry') +
+        ' saved on this phone, waiting to be sent. <a class="link" href="#" id="obsend">Send now</a></div>';
+    }
+    h += '<div class="btns"><button class="btn" id="addExp">+ Expense</button>' +
+      '<button class="btn ghost" id="addCash">Cash handover</button></div>';
+    if (state.user.role === 'admin') {
+      h += '<div class="btns"><button class="btn amber" id="approveMoney">To approve' +
+        (m && m.toApprove ? ' (' + m.toApprove + ')' : '') + '</button>' +
+        '<button class="btn ghost" id="limits">Limits</button></div>';
+    }
+    return h + '</div>';
+  }
+
+  function bindMoney() {
+    var a = $('#addExp'); if (a) a.onclick = expenseForm;
+    var c = $('#addCash'); if (c) c.onclick = handoverForm;
+    var s = $('#obsend'); if (s) s.onclick = function (e) { e.preventDefault(); flushOutbox(); };
+    var ap = $('#approveMoney'); if (ap) ap.onclick = approveList;
+    var li = $('#limits'); if (li) li.onclick = limitsForm;
+  }
+
+  function paintMoney() {
+    var el = $('#money');
+    if (!el) return;
+    el.outerHTML = moneyHtml();
+    bindMoney();
+  }
+
+  function refreshMoneyIfOld() {
+    if (!state.money || !state.money.loadedAt || Date.now() - state.money.loadedAt > MONEY_REFRESH_MS) loadMoney();
+  }
+
+  // Every expense / handover goes into the phone's outbox first, so nothing is lost without signal.
+  function queueMoney(item, errBox) {
+    var q = outbox(); q.push(item);
+    if (!setOutbox(q)) {
+      errBox.textContent = 'Phone storage is full. Connect to the internet, send the waiting entries, then try again.';
+      return;
+    }
+    closeModal();
+    paintMoney();
+    flushOutbox().then(function (r) {
+      if (r.sent) toast((item.kind === 'expense' ? 'Expense' : 'Cash handover') + ' sent ✓ — waiting for OK', 3000);
+      else if (r.offline) toast('No signal — saved on the phone, will be sent automatically', 3500);
+    });
+  }
+
+  function flushOutbox() {
+    if (state.moneySyncing || !outbox().length) return Promise.resolve({ sent: 0 });
+    state.moneySyncing = true;
+    var sent = 0;
+    function drop(id) { setOutbox(outbox().filter(function (x) { return x.id !== id; })); }
+    function next() {
+      var q = outbox();
+      if (!q.length) return Promise.resolve({ sent: sent });
+      var a = q[0];
+      var payload = Object.assign({}, a);
+      delete payload.kind;
+      var live = (Date.now() - new Date(String(a.offlineAt).replace(' ', 'T')).getTime()) < 120000;
+      if (live) delete payload.offlineAt;
+      var isExp = a.kind === 'expense';
+      return api(isExp ? 'submitExpense' : 'submitHandover', isExp ? { expense: payload } : { handover: payload }).then(function () {
+        sent++; drop(a.id); return next();
+      }, function (e) {
+        if (e.offline) return { sent: sent, offline: true };
+        if (VALIDATION_ERR.test(e.message)) {
+          drop(a.id);
+          alert('Could not save ' + (isExp ? 'expense "' + a.description + '"' : 'cash handover') + ' (' + money(a.amount) + '): ' +
+            e.message + '. Please enter it again.');
+          return next();
+        }
+        // Server busy or another temporary problem: keep it on the phone and try again later.
+        toast('Not sent yet: ' + e.message + '. Will try again.', 4000);
+        return { sent: sent, error: e };
+      });
+    }
+    return next().then(function (r) {
+      state.moneySyncing = false;
+      if (sent) loadMoney(); else paintMoney();
+      return r;
+    }, function (e) {
+      state.moneySyncing = false; paintMoney();
+      return { sent: sent, error: e };
+    });
+  }
+
+  function receiptPicker() {
+    return '<label>Receipt photo</label>' +
+      '<div class="btns" style="margin-top:0"><button type="button" class="btn ghost" id="x-cam">📷 Take photo</button>' +
+      '<button type="button" class="btn ghost" id="x-gal">🖼 From gallery</button></div>' +
+      '<input id="x-file-cam" type="file" accept="image/*" capture="environment" style="display:none">' +
+      '<input id="x-file-gal" type="file" accept="image/*" style="display:none">' +
+      '<img id="x-prev" class="photo-prev" style="display:none" alt="Receipt">' +
+      '<div id="x-rm" class="small" style="display:none;margin-top:6px"><a class="link" href="#">Remove photo</a></div>';
+  }
+
+  function expenseForm() {
+    var m = state.money || {};
+    var cats = m.categories || [];
+    var reasons = m.reasons || ['Tuk-tuk', 'Market', 'Lost', 'Other'];
+    var h = {};
+    openModal(
+      '<h3>New expense</h3>' +
+      '<div class="ro">Date: <b>' + esc(todayISO()) + '</b> · Paid by: <b>' + esc(state.user.name) + '</b></div>' +
+      '<label>Amount (LKR)</label><input id="x-amt" type="number" inputmode="decimal" min="0" step="any" placeholder="e.g. 1500">' +
+      '<label>Category</label>' + (cats.length
+        ? '<select id="x-cat"><option value="">— Choose —</option>' + cats.map(function (c) { return opt(c); }).join('') + '</select>'
+        : '<input id="x-cat" placeholder="Category">') +
+      '<label>What was bought</label><input id="x-desc" maxlength="120" autocomplete="off" placeholder="e.g. Petrol for delivery to Galle">' +
+      receiptPicker() +
+      '<div id="x-norec"><label>No receipt? Choose why</label><select id="x-reason"><option value="">— I have a receipt —</option>' +
+        reasons.map(function (r) { return opt(r); }).join('') + '</select>' +
+        '<input id="x-rtext" placeholder="Explain why there is no receipt" style="display:none;margin-top:6px"></div>' +
+      '<div class="err" id="ferr"></div>' +
+      '<div class="btns"><button class="btn ghost" id="cancel">Cancel</button><button class="btn green" id="ok">Save expense</button></div>',
+      function (ov) {
+        var prev = $('#x-prev', ov), rm = $('#x-rm', ov), norec = $('#x-norec', ov);
+        var reason = $('#x-reason', ov), rtext = $('#x-rtext', ov), err = $('#ferr', ov);
+        function showPhoto() {
+          prev.style.display = h.photo ? 'block' : 'none';
+          rm.style.display = h.photo ? 'block' : 'none';
+          norec.style.display = h.photo ? 'none' : '';
+          if (h.photo) prev.src = h.photo;
+        }
+        function onFile(input) {
+          var f = input.files && input.files[0];
+          if (!f) return;
+          h.busy = true; err.textContent = 'Preparing photo…';
+          compressImage(f, 1600, 0.7).then(function (dataUrl) {
+            h.photo = dataUrl; h.busy = false; err.textContent = ''; showPhoto();
+          }).catch(function (e) { h.busy = false; err.textContent = e.message; });
+          input.value = '';
+        }
+        $('#x-cam', ov).onclick = function () { $('#x-file-cam', ov).click(); };
+        $('#x-gal', ov).onclick = function () { $('#x-file-gal', ov).click(); };
+        $('#x-file-cam', ov).onchange = function () { onFile(this); };
+        $('#x-file-gal', ov).onchange = function () { onFile(this); };
+        $('a', rm).onclick = function (e) { e.preventDefault(); h.photo = null; showPhoto(); };
+        reason.onchange = function () { rtext.style.display = reason.value === 'Other' ? '' : 'none'; };
+        $('#cancel', ov).onclick = closeModal;
+        $('#ok', ov).onclick = function () {
+          var amt = Number($('#x-amt', ov).value);
+          var cat = $('#x-cat', ov).value.trim();
+          var desc = $('#x-desc', ov).value.trim();
+          if (!(amt > 0)) return (err.textContent = 'Enter the amount.');
+          if (!cat) return (err.textContent = 'Choose a category.');
+          if (!desc) return (err.textContent = 'Write what was bought.');
+          if (h.busy) return (err.textContent = 'Photo is still being prepared…');
+          if (!h.photo && !reason.value) return (err.textContent = 'Add a receipt photo, or choose why there is no receipt.');
+          if (!h.photo && reason.value === 'Other' && !rtext.value.trim()) return (err.textContent = 'Write why there is no receipt.');
+          queueMoney({
+            kind: 'expense', id: newId('e'), amount: amt, category: cat, description: desc,
+            photo: h.photo || null,
+            noReceiptReason: h.photo ? '' : reason.value,
+            noReceiptText: h.photo ? '' : rtext.value.trim(),
+            date: todayISO(), offlineAt: nowText()
+          }, err);
+        };
+      });
+  }
+
+  function peopleList(extra) {
+    var m = state.money || {};
+    var list = (m.people || []).slice();
+    [state.user.name].concat(extra || []).forEach(function (n) { if (n && list.indexOf(n) < 0) list.unshift(n); });
+    return list;
+  }
+
+  function handoverForm() {
+    var me = state.user.name, people = peopleList();
+    openModal(
+      '<h3>Cash handover</h3>' +
+      '<div class="ro">Date: <b>' + esc(todayISO()) + '</b> · Entered by: <b>' + esc(me) + '</b></div>' +
+      '<label>From (gives the cash)</label><select id="c-from">' + people.map(function (p) { return opt(p, me); }).join('') + '</select>' +
+      '<label>To (receives the cash)</label><select id="c-to"><option value="">— Choose —</option>' +
+        people.map(function (p) { return opt(p); }).join('') + '</select>' +
+      '<label>Amount (LKR)</label><input id="c-amt" type="number" inputmode="decimal" min="0" step="any" placeholder="e.g. 25000">' +
+      '<label>Comment</label><input id="c-com" maxlength="200" placeholder="e.g. Customer cash from today’s deliveries">' +
+      '<div class="err" id="ferr"></div>' +
+      '<div class="btns"><button class="btn ghost" id="cancel">Cancel</button><button class="btn green" id="ok">Save handover</button></div>',
+      function (ov) {
+        var err = $('#ferr', ov);
+        $('#cancel', ov).onclick = closeModal;
+        $('#ok', ov).onclick = function () {
+          var from = $('#c-from', ov).value, to = $('#c-to', ov).value, amt = Number($('#c-amt', ov).value);
+          if (!to) return (err.textContent = 'Choose who receives the cash.');
+          if (from === to) return (err.textContent = 'From and To must be different people.');
+          if (!(amt > 0)) return (err.textContent = 'Enter the amount.');
+          queueMoney({
+            kind: 'handover', id: newId('h'), from: from, to: to, amount: amt,
+            comment: $('#c-com', ov).value.trim(), date: todayISO(), offlineAt: nowText()
+          }, err);
+        };
+      });
+  }
+
+  // ---------- Sabina and Dave: approve, edit, delete, limits ----------
+  function approveList() {
+    openModal(
+      '<h3>To approve</h3><div class="muted small">Approve moves the entry into the monthly sheet (Expenses tab or Cash Summary).</div>' +
+      '<div id="plist"><div class="spinner">Loading…</div></div>' +
+      '<div class="btns"><button class="btn ghost" id="close">Close</button></div>',
+      function (ov) {
+        $('#close', ov).onclick = function () { closeModal(); loadMoney(); };
+        var box = $('#plist', ov);
+        function reload() {
+          api('pendingMoney').then(function (r) { state.pendingMoney = r; draw(r); })
+            .catch(function (e) { box.innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; });
+        }
+        function btns(kind, id) {
+          return '<div class="btns"><button class="btn green" data-a="ok" data-k="' + kind + '" data-id="' + esc(id) + '">Approve</button>' +
+            '<button class="btn ghost" data-a="edit" data-k="' + kind + '" data-id="' + esc(id) + '">Edit</button>' +
+            '<button class="btn ghost" data-a="del" data-k="' + kind + '" data-id="' + esc(id) + '" style="color:var(--red)">Delete</button></div>';
+        }
+        function draw(r) {
+          var h = '';
+          if (!r.expenses.length && !r.handovers.length) h = '<div class="empty">Nothing is waiting for approval.</div>';
+          if (r.expenses.length) h += '<div class="section-title">Expenses (' + r.expenses.length + ')</div>';
+          r.expenses.forEach(function (x) {
+            h += '<div class="card"><div class="row"><b>' + money(x.amount) + '</b><span class="space"></span><span class="muted small">' + esc(x.date) + '</span></div>' +
+              '<div>' + esc(x.description) + '</div>' +
+              '<div class="muted small">' + esc(x.category || 'No category') + ' · paid by ' + esc(x.paidBy) + '</div>' +
+              (x.link ? '<div class="small" style="margin-top:4px"><a class="link" target="_blank" rel="noopener" href="' + esc(x.link) + '">🧾 Open receipt photo</a></div>'
+                      : '<div class="small" style="margin-top:4px;color:var(--amber)">No receipt' + (x.reason ? ': ' + esc(x.reason) : '') + '</div>') +
+              '<div class="muted small">Sent ' + esc(x.submitted) + '</div>' +
+              btns('exp', x.id) + '</div>';
+          });
+          if (r.handovers.length) h += '<div class="section-title">Cash handovers (' + r.handovers.length + ')</div>';
+          r.handovers.forEach(function (x) {
+            h += '<div class="card"><div class="row"><b>' + money(x.amount) + '</b><span class="space"></span><span class="muted small">' + esc(x.date) + '</span></div>' +
+              '<div>' + esc(x.from) + ' → ' + esc(x.to) + '</div>' +
+              (x.comment ? '<div class="muted small">' + esc(x.comment) + '</div>' : '') +
+              '<div class="muted small">Entered by ' + esc(x.by) + ' · ' + esc(x.submitted) + '</div>' +
+              btns('cash', x.id) + '</div>';
+          });
+          box.innerHTML = h;
+          $all('[data-a]', box).forEach(function (b) {
+            b.onclick = function () {
+              var kind = b.dataset.k, id = b.dataset.id;
+              var list = kind === 'cash' ? r.handovers : r.expenses;
+              var x = list.filter(function (y) { return y.id === id; })[0];
+              if (b.dataset.a === 'edit') return editMoneyForm(kind, x);
+              if (b.dataset.a === 'del') {
+                var what = kind === 'cash' ? 'cash handover ' + x.from + ' → ' + x.to : 'expense "' + x.description + '"';
+                if (!confirm('Delete ' + what + ' (' + money(x.amount) + ') permanently?' +
+                  (kind === 'exp' && x.link ? ' Its receipt photo goes to the Google Drive trash.' : ''))) return;
+              }
+              b.disabled = true;
+              api(b.dataset.a === 'ok' ? 'approveMoney' : 'deleteMoney', { kind: kind, id: id }).then(function () {
+                toast(b.dataset.a === 'ok' ? (kind === 'cash' ? 'Approved ✓ added to Cash Summary' : 'Approved ✓ added to Expenses') : 'Deleted');
+                reload();
+              }).catch(function (e) { b.disabled = false; toast(e.message, 4000); });
+            };
+          });
+        }
+        reload();
+      });
+  }
+
+  function editMoneyForm(kind, x) {
+    var m = state.money || {};
+    var body;
+    if (kind === 'cash') {
+      var people = peopleList([x.from, x.to]);
+      body = '<h3>Edit cash handover</h3>' +
+        '<label>Date</label><input id="m-date" type="date" value="' + esc(x.date) + '">' +
+        '<label>From</label><select id="m-from">' + people.map(function (p) { return opt(p, x.from); }).join('') + '</select>' +
+        '<label>To</label><select id="m-to">' + people.map(function (p) { return opt(p, x.to); }).join('') + '</select>' +
+        '<label>Amount (LKR)</label><input id="m-amt" type="number" inputmode="decimal" min="0" step="any" value="' + esc(x.amount) + '">' +
+        '<label>Comment</label><input id="m-com" value="' + esc(x.comment) + '">';
+    } else {
+      var cats = (m.categories || []).slice();
+      if (x.category && cats.indexOf(x.category) < 0) cats.unshift(x.category);
+      body = '<h3>Edit expense</h3><div class="ro">Paid by <b>' + esc(x.paidBy) + '</b>' + (x.link ? ' · receipt photo attached' : '') + '</div>' +
+        '<label>Date</label><input id="m-date" type="date" value="' + esc(x.date) + '">' +
+        '<label>Amount (LKR)</label><input id="m-amt" type="number" inputmode="decimal" min="0" step="any" value="' + esc(x.amount) + '">' +
+        '<label>Category</label><select id="m-cat">' + cats.map(function (c) { return opt(c, x.category); }).join('') + '</select>' +
+        '<label>What was bought</label><input id="m-desc" value="' + esc(x.description) + '">' +
+        (x.link ? '' : '<label>No-receipt reason</label><input id="m-reason" value="' + esc(x.reason) + '">');
+    }
+    openModal(body + '<div class="err" id="ferr"></div>' +
+      '<div class="btns"><button class="btn ghost" id="cancel">Back</button><button class="btn" id="save">Save</button></div>',
+      function (ov) {
+        $('#cancel', ov).onclick = approveList;
+        $('#save', ov).onclick = function () {
+          var btn = this, err = $('#ferr', ov), data;
+          if (kind === 'cash') {
+            data = { date: $('#m-date', ov).value, from: $('#m-from', ov).value, to: $('#m-to', ov).value,
+              amount: $('#m-amt', ov).value, comment: $('#m-com', ov).value.trim() };
+            if (data.from === data.to) return (err.textContent = 'From and To must be different people.');
+          } else {
+            data = { date: $('#m-date', ov).value, amount: $('#m-amt', ov).value, category: $('#m-cat', ov).value,
+              description: $('#m-desc', ov).value.trim() };
+            var rs = $('#m-reason', ov); if (rs) data.reason = rs.value.trim();
+            if (!data.description) return (err.textContent = 'Write what was bought.');
+          }
+          if (!(Number(data.amount) > 0)) return (err.textContent = 'Enter the amount.');
+          btn.disabled = true; btn.textContent = 'Saving…';
+          api('editMoney', { kind: kind, id: x.id, data: data }).then(function () {
+            toast('Saved'); approveList();
+          }).catch(function (e) { btn.disabled = false; btn.textContent = 'Save'; err.textContent = e.message; });
+        };
+      });
+  }
+
+  function limitsForm() {
+    var team = (state.money && state.money.team) || [];
+    if (!team.length) { toast('Loading…'); loadMoney().then(function () { if (state.money && state.money.team) limitsForm(); }); return; }
+    openModal(
+      '<h3>Monthly limits</h3><div class="muted small">How much each person may spend in one month. Leave empty for no limit.</div>' +
+      team.map(function (t, i) {
+        return '<label>' + esc(t.name) + ' · spent this month ' + money(t.spent) + '</label>' +
+          '<input type="number" inputmode="decimal" min="0" step="any" data-i="' + i + '" value="' + (t.limit ? esc(t.limit) : '') + '" placeholder="No limit">';
+      }).join('') +
+      '<div class="err" id="ferr"></div>' +
+      '<div class="btns"><button class="btn ghost" id="cancel">Cancel</button><button class="btn" id="save">Save limits</button></div>',
+      function (ov) {
+        $('#cancel', ov).onclick = closeModal;
+        $('#save', ov).onclick = function () {
+          var btn = this, limits = {};
+          $all('input[data-i]', ov).forEach(function (inp) { limits[team[Number(inp.dataset.i)].name] = inp.value.trim(); });
+          btn.disabled = true; btn.textContent = 'Saving…';
+          api('setLimits', { limits: limits }).then(function () {
+            closeModal(); toast('Limits saved'); loadMoney();
+          }).catch(function (e) { btn.disabled = false; btn.textContent = 'Save limits'; $('#ferr', ov).textContent = e.message; });
+        };
+      });
+  }
+
+  // ======================================================
   // Start-up and auto-refresh
   // ======================================================
   function start() {
-    if (!state.user || !state.user.role) return renderLogin();
+    if (!state.user || !state.user.role) return renderLogin(); setTimeout(function () { flushOutbox(); loadMoney(); }, 0);
     if (!inDriverView()) {
       app.innerHTML = headerHtml('DQLS Admin') + '<main><div class="spinner">Loading orders…</div></main>';
       bindHeader(loadAdmin);
@@ -687,13 +1070,13 @@
     if (!state.user || !state.user.role || state.modalOpen || document.hidden) return;
     var active = document.activeElement;
     if (active && /INPUT|TEXTAREA|SELECT/.test(active.tagName)) return; // don't interrupt typing
-    if (!inDriverView()) loadAdmin();
+    flushOutbox(); refreshMoneyIfOld(); if (!inDriverView()) loadAdmin();
     else flushQueue().then(loadDriver);
   }
 
   setInterval(autoRefresh, REFRESH_MS);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) autoRefresh(); });
-  window.addEventListener('online', function () {
+  window.addEventListener('online', function () { if (state.user && state.user.role) flushOutbox();
     if (state.user && state.user.role && inDriverView()) flushQueue().then(loadDriver);
   });
   window.addEventListener('offline', function () {
