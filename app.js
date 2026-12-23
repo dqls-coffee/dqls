@@ -316,7 +316,7 @@
     openModal(
       '<h3>Delivered · ' + esc(o.orderNo) + '</h3><div class="muted">' + esc(o.customer) + '</div>' +
       itemsHtml(o) +
-      '<label>Name of person receiving the order</label><input id="recv" autocomplete="off">' +
+      (o.items && o.items.length ? '<label>Delivered now (change it if only part was delivered)</label>' + o.items.map(function (it, i) { return '<div class="item-row"><span style="flex:1">' + esc(it.product) + '</span><input class="dq" data-i="' + i + '" type="number" inputmode="decimal" min="0" step="any" value="' + esc(it.qty) + '" style="width:80px"><span class="muted small">of ' + esc(it.qty) + '</span></div>'; }).join('') : '') + '<label>Name of person receiving the order</label><input id="recv" autocomplete="off">' +
       '<label>Payment</label><select id="pay">' +
         PAYMENT_METHODS.map(function (m) { return '<option>' + esc(m) + '</option>'; }).join('') + '</select>' +
       '<div id="amtBox"><label>Amount paid (LKR)</label><input id="amt" type="number" inputmode="decimal" min="0" step="any" placeholder="e.g. 12500"></div>' +
@@ -334,10 +334,10 @@
           var method = pay.value, amount = $('#amt', ov).value.trim();
           if (method !== 'Not paid' && !(Number(amount) > 0)) return ($('#ferr', ov).textContent = 'Enter the amount paid.');
           if (h.busy) return ($('#ferr', ov).textContent = 'Photo is still processing…');
-          if (!h.photo && !boss) return ($('#ferr', ov).textContent = 'Take a delivery photo.');
+          if (!h.photo && !boss) return ($('#ferr', ov).textContent = 'Take a delivery photo.'); var dl = [], part = false, bad = false; $all('.dq', ov).forEach(function (inp) { var it = o.items[Number(inp.dataset.i)], v = Number(inp.value), q = Number(it.qty); if (inp.value === '' || !(v >= 0) || v > q) bad = true; if (v < q) part = true; dl.push({ product: it.product, qty: v }); }); if (bad) return ($('#ferr', ov).textContent = 'Delivered amount must be between 0 and the ordered quantity.'); if (part && !dl.some(function (x) { return x.qty > 0; })) return ($('#ferr', ov).textContent = 'Nothing delivered? Use Failed instead.');
           closeModal();
           (boss ? adminDeliver : submitStatus)({ orderNo: o.orderNo, status: 'Delivered', receiverName: recv, photo: h.photo,
-            paymentMethod: method, paymentAmount: method === 'Not paid' ? '' : amount });
+            paymentMethod: method, paymentAmount: method === 'Not paid' ? '' : amount, delivered: part ? dl : null, pid: part ? newId('p') : '' });
         };
       });
   }
