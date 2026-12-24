@@ -5,7 +5,7 @@
   var API_URL = (window.DQLS_CONFIG || {}).API_URL;
   var LS = { session: 'dqls_session', queue: 'dqls_queue', driverCache: 'dqls_driver_cache', outbox: 'dqls_outbox', money: 'dqls_money' };
   var REFRESH_MS = 60000;
-  var PAYMENT_METHODS = ['Cash', 'Not paid'];
+  var PAYMENT_METHODS = ['Cash', 'Bank transfer', 'Cheque', 'Deposit', 'Not paid'];
   var FAIL_REASONS = ['Customer not available', 'Shop closed', 'Wrong or unclear address',
                       'Customer refused the order', 'Vehicle problem', 'Other'];
 
@@ -342,7 +342,7 @@
       });
   }
 
-  function adminDeliver(a) { toast('Saving…'); api('updateStatus', a).then(function () { toast('Delivered ✓'); loadAdmin(); }).catch(function (e) { toast(e.message, 4000); }); } function failForm(o) {
+  function loadPacker() { if (!state.packer) { app.innerHTML = headerHtml('Packing') + '<main><div class="spinner">Loading orders…</div></main>'; bindHeader(loadPacker); } return api('packingList').then(function (r) { state.packer = r; renderPacker(); }).catch(function (e) { if (/PIN/.test(e.message)) return logout(); toast(e.message, 3500); if (state.packer) renderPacker(); }); } function addDays(iso, n) { var d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + n); function p(x) { return ('0' + x).slice(-2); } return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); } function dayLabel(k, today) { if (k === 'late') return 'Late (should already be delivered)'; if (k === 'none') return 'No delivery date'; var w = new Date(k + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }); return k === today ? 'Today · ' + w : k === addDays(today, 1) ? 'Tomorrow · ' + w : w; } function renderPacker() { var P = state.packer, today = P.today || todayISO(), groups = {}, keys = [today, addDays(today, 1)]; P.orders.forEach(function (o) { var k = !o.deliveryDate ? 'none' : o.deliveryDate < today ? 'late' : o.deliveryDate; (groups[k] = groups[k] || []).push(o); if (keys.indexOf(k) < 0) keys.push(k); }); function rank(k) { return k === 'late' ? '0' : k === 'none' ? '9' : k; } keys.sort(function (a, b) { return rank(a) < rank(b) ? -1 : 1; }); var html = headerHtml('Packing') + '<main>'; keys.forEach(function (k) { var list = groups[k] || []; var tot = {}; list.forEach(function (o) { (o.items || []).forEach(function (it) { tot[it.product] = (tot[it.product] || 0) + (Number(it.qty) || 0); }); }); html += '<div class="section-title"' + (k === 'late' ? ' style="color:var(--red)"' : '') + '>' + esc(dayLabel(k, today)) + ' (' + list.length + ')</div>'; if (!list.length) { html += '<div class="empty">No orders.</div>'; return; } html += '<div class="card"><b>To pack in total</b><div class="items">' + Object.keys(tot).map(function (n) { return '<div><span>' + esc(n) + '</span><b>× ' + esc(tot[n]) + '</b></div>'; }).join('') + '</div></div>'; list.forEach(function (o) { html += '<div class="card"><div class="row"><span class="ono">' + esc(o.orderNo) + '</span><span class="space"></span>' + badge(o.status) + '</div><div class="cust">' + esc(o.customer) + '</div>' + itemsHtml(o) + (o.notes ? '<div class="muted">Note: ' + esc(o.notes) + '</div>' : '') + '<div class="muted small">' + (k === 'late' ? '📅 ' + esc(o.deliveryDate) + ' · ' : '') + (o.driver ? '🚚 ' + esc(o.driver) : 'No driver yet') + '</div></div>'; }); }); html += '<div class="muted small" style="text-align:center;margin:16px 0">Updated ' + esc(P.serverTime) + '</div></main>'; app.innerHTML = html; bindHeader(loadPacker); } function adminDeliver(a) { toast('Saving…'); api('updateStatus', a).then(function () { toast('Delivered ✓'); loadAdmin(); }).catch(function (e) { toast(e.message, 4000); }); } function failForm(o) {
     var h = {};
     openModal(
       '<h3>Failed · ' + esc(o.orderNo) + '</h3><div class="muted">' + esc(o.customer) + '</div>' +
@@ -414,7 +414,7 @@
   // ADMIN
   // ======================================================
   var FILTERS = [
-    { key: 'active', label: 'Active', test: function (o) { return ['New', 'Assigned', 'Picked up'].indexOf(o.status) >= 0; } },
+    { key: 'today', label: 'Today', test: function (o) { return ['New', 'Assigned', 'Picked up'].indexOf(o.status) >= 0 && !!o.deliveryDate && o.deliveryDate <= todayISO(); } }, { key: 'active', label: 'Active', test: function (o) { return ['New', 'Assigned', 'Picked up'].indexOf(o.status) >= 0; } },
     { key: 'failed', label: 'Failed', test: function (o) { return o.status === 'Failed'; } },
     { key: 'delivered', label: 'Delivered', test: function (o) { return o.status === 'Delivered'; } },
     { key: 'cancelled', label: 'Cancelled', test: function (o) { return o.status === 'Cancelled'; } },
@@ -477,7 +477,7 @@
         '<div class="cust">' + esc(o.customer) + '</div>' +
         '<div class="muted">' + esc(o.itemsText) + '</div>' +
         '<div class="muted small" style="margin-top:4px">' +
-          (o.deliveryDate ? '📅 ' + esc(o.deliveryDate) + ' · ' : '') +
+          (o.deliveryDate ? '📅 ' + esc(o.deliveryDate) + (['New', 'Assigned', 'Picked up'].indexOf(o.status) >= 0 && o.deliveryDate < today ? ' <b style="color:var(--red)">late</b>' : '') + ' · ' : '') +
           (o.driver ? '🚚 ' + esc(o.driver) : '<b>No driver</b>') +
           (o.completedAt ? ' · ' + esc(o.status === 'Failed' ? 'failed' : 'done') + ' ' + esc(o.completedAt) : '') +
           (o.hasPhoto ? ' · 📷' : '') +
@@ -1055,7 +1055,7 @@
   // Start-up and auto-refresh
   // ======================================================
   function start() {
-    if (!state.user || !state.user.role) return renderLogin(); setTimeout(function () { flushOutbox(); loadMoney(); }, 0);
+    if (!state.user || !state.user.role) return renderLogin(); if (state.user.role === 'packer') return loadPacker(); setTimeout(function () { flushOutbox(); loadMoney(); }, 0);
     if (!inDriverView()) {
       app.innerHTML = headerHtml('DQLS Admin') + '<main><div class="spinner">Loading orders…</div></main>';
       bindHeader(loadAdmin);
@@ -1070,7 +1070,7 @@
     if (!state.user || !state.user.role || state.modalOpen || document.hidden) return;
     var active = document.activeElement;
     if (active && /INPUT|TEXTAREA|SELECT/.test(active.tagName)) return; // don't interrupt typing
-    flushOutbox(); refreshMoneyIfOld(); if (!inDriverView()) loadAdmin();
+    if (state.user.role === 'packer') return loadPacker(); flushOutbox(); refreshMoneyIfOld(); if (!inDriverView()) loadAdmin();
     else flushQueue().then(loadDriver);
   }
 
