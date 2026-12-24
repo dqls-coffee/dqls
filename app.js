@@ -414,7 +414,7 @@
   // ADMIN
   // ======================================================
   var FILTERS = [
-    { key: 'today', label: 'Today', test: function (o) { return ['New', 'Assigned', 'Picked up'].indexOf(o.status) >= 0 && !!o.deliveryDate && o.deliveryDate <= todayISO(); } }, { key: 'active', label: 'Active', test: function (o) { return ['New', 'Assigned', 'Picked up'].indexOf(o.status) >= 0; } },
+    { key: 'today', label: 'Today', test: function (o) { return ['New', 'Assigned', 'Picked up'].indexOf(o.status) >= 0 && o.deliveryDate === todayISO(); } }, { key: 'active', label: 'Active', test: function (o) { return ['New', 'Assigned', 'Picked up'].indexOf(o.status) >= 0; } },
     { key: 'failed', label: 'Failed', test: function (o) { return o.status === 'Failed'; } },
     { key: 'delivered', label: 'Delivered', test: function (o) { return o.status === 'Delivered'; } },
     { key: 'cancelled', label: 'Cancelled', test: function (o) { return o.status === 'Cancelled'; } },
