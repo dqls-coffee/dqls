@@ -54,7 +54,7 @@
     var items = o.items && o.items.length ? o.items : null;
     if (!items) return o.itemsText ? '<div class="items">' + esc(o.itemsText) + '</div>' : '';
     return '<div class="items">' + items.map(function (it) {
-      return '<div><span>' + esc(it.product) + '</span><b>× ' + esc(it.qty) + '</b></div>';
+      return '<div><span>' + esc(it.product) + (it.batch ? ' <span class="muted small">· batch ' + esc(it.batch) + '</span>' : '') + '</span><b>× ' + esc(it.qty) + '</b></div>';
     }).join('') + '</div>';
   }
   function money(n) {
@@ -444,7 +444,7 @@
     var list = orders.filter(f.test).filter(function (o) {
       if (state.driverFilter && o.driver !== state.driverFilter) return false;
       if (!s) return true;
-      return [o.orderNo, o.customer, o.address, o.phone, o.driver, o.itemsText].join(' ').toLowerCase().indexOf(s) >= 0;
+      return [o.orderNo, o.customer, o.address, o.phone, o.driver, o.itemsText, (o.items || []).map(function (it) { return it.batch || ''; }).join(' ')].join(' ').toLowerCase().indexOf(s) >= 0;
     });
 
     var html = headerHtml('DQLS Admin') + '<main>' + moneyHtml() +
@@ -460,7 +460,7 @@
         return '<div class="banner" style="margin:10px 0 0">💵 Cash collected today: <b>' + money(c.all) + '</b>' +
           Object.keys(c.byDriver).map(function (d) { return ' · ' + esc(d) + ': ' + money(c.byDriver[d]); }).join('') + '</div>';
       })() +
-      '<div class="btns"><button class="btn" id="new">+ New order</button></div>' +
+      '<div class="btns"><button class="btn" id="new">+ New order</button><button class="btn ghost" id="batches">Batches</button></div>' +
       '<div class="toolbar"><input id="search" type="search" placeholder="Search order, customer, address…" value="' + esc(state.search) + '">' +
         '<select id="drv"><option value="">All drivers</option>' + A.drivers.map(function (d) {
           return '<option' + (d === state.driverFilter ? ' selected' : '') + '>' + esc(d) + '</option>';
@@ -489,7 +489,7 @@
 
     app.innerHTML = html;
     bindHeader(loadAdmin);
-    bindMoney(); $('#new').onclick = function () { orderForm(null); };
+    bindMoney(); $('#new').onclick = function () { orderForm(null); }; $('#batches').onclick = batchesView;
     var search = $('#search');
     search.oninput = function () {
       state.search = search.value;
@@ -530,7 +530,7 @@
         kv('Fail reason', esc(o.failReason)) +
       '</dl>' +
       (o.hasPhoto ? '<div class="btns"><button class="btn ghost" id="ph">📷 Show proof photo</button></div><div id="phbox"></div>' : '') +
-      '<div class="btns"><button class="btn ghost" id="hist">History</button></div><div id="histbox"></div>' +
+      (o.items && o.items.length ? '<div class="btns"><button class="btn ghost" id="setBatch">Batch numbers</button></div>' : '') + '<div class="btns"><button class="btn ghost" id="hist">History</button></div><div id="histbox"></div>' +
       ((o.status === 'Assigned' || o.status === 'Picked up') ? '<div class="btns"><button class="btn green" id="markDone">✓ Mark as delivered</button></div>' : '') + (editable ? '<div class="btns"><button class="btn" id="edit">' + (o.status === 'Failed' ? 'Edit / re-assign' : 'Edit order') + '</button></div>' +
                   '<div class="btns"><button class="btn ghost" id="cancelOrder" style="color:var(--red)">Cancel order</button></div>' : '') +
       (o.status === 'Cancelled' && state.user.role === 'admin' ? '<div class="btns"><button class="btn red" id="deleteOrder">Delete permanently</button></div>' : '') +
@@ -557,7 +557,7 @@
             }).join('') + '</div>';
           }).catch(function (e) { hist.disabled = false; toast(e.message); });
         };
-        var md = $('#markDone', ov); if (md) md.onclick = function () { deliverForm(o, true); }; var edit = $('#edit', ov);
+        var sb = $('#setBatch', ov); if (sb) sb.onclick = function () { batchForm(o); }; var md = $('#markDone', ov); if (md) md.onclick = function () { deliverForm(o, true); }; var edit = $('#edit', ov);
         if (edit) edit.onclick = function () { orderForm(o); };
         var del = $('#deleteOrder', ov);
         if (del) del.onclick = function () {
@@ -578,10 +578,10 @@
       });
   }
 
-  function itemRow(it) {
+  function batchList() { return '<datalist id="blist">' + ((state.admin && state.admin.batches) || []).map(function (b) { return '<option value="' + esc(b.batchNo) + '">' + esc(b.coffee + ' · roasted ' + b.roastDate) + '</option>'; }).join('') + '</datalist>'; } function batchForm(o) { openModal('<h3>Batch numbers · ' + esc(o.orderNo) + '</h3><div class="muted">' + esc(o.customer) + '</div>' + batchList() + o.items.map(function (it, i) { return '<label>' + esc(it.product) + ' × ' + esc(it.qty) + '</label><input class="bi" data-i="' + i + '" list="blist" autocomplete="off" placeholder="Batch number" value="' + esc(it.batch || '') + '">'; }).join('') + '<div class="err" id="ferr"></div><div class="btns"><button class="btn ghost" id="cancel">Back</button><button class="btn" id="ok">Save</button></div>', function (ov) { $('#cancel', ov).onclick = function () { closeModal(); orderDetail(o.orderNo); }; $('#ok', ov).onclick = function () { var btn = this; var items = $all('.bi', ov).map(function (inp) { return { product: o.items[Number(inp.dataset.i)].product, batch: inp.value.trim() }; }); btn.disabled = true; btn.textContent = 'Saving…'; api('setBatches', { orderNo: o.orderNo, items: items }).then(function () { closeModal(); toast('Batch numbers saved'); loadAdmin(); }).catch(function (e) { btn.disabled = false; btn.textContent = 'Save'; $('#ferr', ov).textContent = e.message; }); }; }); } function batchesView() { var list = (state.admin && state.admin.batches) || []; openModal('<h3>Batches</h3><div class="muted small">Add a batch after each roast. Its number goes on the bag label and into the order.</div><label>Roast date</label><input id="b-date" type="date" value="' + todayISO() + '"><label>Coffee</label><input id="b-coffee" placeholder="Which coffee"><label>Green kg / Roasted kg</label><div class="item-row"><input id="b-green" type="number" inputmode="decimal" step="any" placeholder="Green kg"><input id="b-roasted" type="number" inputmode="decimal" step="any" placeholder="Roasted kg"></div><label>Roasted by</label><input id="b-by" value="Dima"><label>Batch number (leave empty and the app makes one)</label><input id="b-no" autocomplete="off" placeholder="auto, e.g. 261224-A"><label>Notes</label><input id="b-notes"><div class="err" id="ferr"></div><div class="btns"><button class="btn" id="add">+ Add batch</button></div><div class="section-title">Recent batches (' + list.length + ')</div>' + (list.length ? list.map(function (b) { var used = state.admin.orders.filter(function (o) { return (o.items || []).some(function (it) { return it.batch === b.batchNo; }); }).map(function (o) { return o.customer; }); return '<div class="card"><div class="row"><b>' + esc(b.batchNo) + '</b><span class="space"></span><span class="muted small">' + esc(b.roastDate) + '</span></div><div>' + esc(b.coffee) + '</div><div class="muted small">' + [b.greenKg ? 'green ' + b.greenKg + ' kg' : '', b.roastedKg ? 'roasted ' + b.roastedKg + ' kg' : '', b.roastedBy ? 'by ' + b.roastedBy : '', b.notes || ''].filter(Boolean).map(esc).join(' · ') + '</div>' + (used.length ? '<div class="muted small">Went to: ' + esc(used.join(', ')) + '</div>' : '') + '</div>'; }).join('') : '<div class="empty">No batches yet.</div>') + '<div class="btns"><button class="btn ghost" id="close">Close</button></div>', function (ov) { $('#close', ov).onclick = closeModal; $('#add', ov).onclick = function () { var btn = this, err = $('#ferr', ov); var b = { roastDate: $('#b-date', ov).value, coffee: $('#b-coffee', ov).value.trim(), greenKg: $('#b-green', ov).value, roastedKg: $('#b-roasted', ov).value, roastedBy: $('#b-by', ov).value.trim(), batchNo: $('#b-no', ov).value.trim(), notes: $('#b-notes', ov).value.trim() }; if (!b.coffee) return (err.textContent = 'Write which coffee was roasted.'); btn.disabled = true; btn.textContent = 'Saving…'; api('addBatch', { batch: b }).then(function (r) { state.admin.batches = r.batches; toast('Batch ' + r.batchNo + ' added'); batchesView(); }).catch(function (e) { btn.disabled = false; btn.textContent = '+ Add batch'; err.textContent = e.message; }); }; }); } function itemRow(it) {
     it = it || { product: '', qty: '' };
     return '<div class="item-row"><input class="p" list="plist" placeholder="Product" value="' + esc(it.product) + '">' +
-      '<input class="q" type="number" inputmode="decimal" min="0" step="any" placeholder="Qty" value="' + esc(it.qty) + '">' +
+      '<input class="q" type="number" inputmode="decimal" min="0" step="any" placeholder="Qty" value="' + esc(it.qty) + '">' + '<input class="b" list="blist" placeholder="Batch" style="max-width:100px" value="' + esc(it.batch || '') + '">' +
       '<button type="button" class="rm" aria-label="Remove">✕</button></div>';
   }
 
@@ -595,7 +595,7 @@
     openModal(
       '<h3>' + (isNew ? 'New order' : 'Edit ' + esc(o.orderNo)) + '</h3>' +
       '<datalist id="clist">' + A.customers.map(function (c) { return '<option value="' + esc(c.name) + '">'; }).join('') + '</datalist>' +
-      '<datalist id="plist">' + A.products.map(function (p) { return '<option value="' + esc(p) + '">'; }).join('') + '</datalist>' +
+      batchList() + '<datalist id="plist">' + A.products.map(function (p) { return '<option value="' + esc(p) + '">'; }).join('') + '</datalist>' +
       '<label>Customer</label><input id="f-cust" list="clist" autocomplete="off" value="' + esc(o.customer) + '">' +
       '<label>Phone</label><input id="f-phone" type="tel" value="' + esc(o.phone) + '">' +
       '<label>Address</label><textarea id="f-addr">' + esc(o.address) + '</textarea>' +
@@ -645,7 +645,7 @@
             driver: pickedLock ? o.driver : $('#f-driver', ov).value,
             notes: $('#f-notes', ov).value.trim(),
             items: $all('.item-row', box).map(function (r) {
-              return { product: $('.p', r).value.trim(), qty: $('.q', r).value.trim() };
+              return { product: $('.p', r).value.trim(), qty: $('.q', r).value.trim(), batch: $('.b', r).value.trim() };
             }).filter(function (it) { return it.product || it.qty; })
           };
           var err = $('#ferr', ov);
