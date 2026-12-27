@@ -475,7 +475,7 @@
       html += '<div class="card tap" data-no="' + esc(o.orderNo) + '">' +
         '<div class="row"><span class="ono">' + esc(o.orderNo) + '</span><span class="space"></span>' + badge(o.status) + '</div>' +
         '<div class="cust">' + esc(o.customer) + '</div>' +
-        '<div class="muted">' + esc(o.itemsText) + '</div>' +
+        '<div class="muted">' + esc(o.itemsText) + '</div>' + (partsOf(o).length ? '<div class="small" style="color:#b7791f">📦 Part delivered ' + esc(partsOf(o).map(function (x) { return x.date; }).join(', ')) + '</div>' : '') +
         '<div class="muted small" style="margin-top:4px">' +
           (o.deliveryDate ? '📅 ' + esc(o.deliveryDate) + (['New', 'Assigned', 'Picked up'].indexOf(o.status) >= 0 && o.deliveryDate < today ? ' <b style="color:var(--red)">late</b>' : '') + ' · ' : '') +
           (o.driver ? '🚚 ' + esc(o.driver) : '<b>No driver</b>') +
@@ -504,7 +504,7 @@
     });
   }
 
-  function findAdminOrder(no) { return state.admin.orders.filter(function (o) { return o.orderNo === no; })[0]; }
+  function partsOf(o) { var out = []; String(o.notes || '').split(' · ').forEach(function (s) { var m = /^Partly delivered ([0-9-]+): (.*)$/.exec(s.trim()); if (m) out.push({ date: m[1], text: m[2] }); }); return out; } function deliveriesHtml(o) { var p = partsOf(o); if (!p.length) return ''; var rows = p.map(function (x, i) { return '<div><span>' + (i + 1) + '. ' + esc(x.date) + '</span><b>' + esc(x.text) + '</b></div>'; }); rows.push(o.status === 'Delivered' ? '<div><span>' + (p.length + 1) + '. ' + esc(String(o.completedAt || '').slice(0, 10)) + '</span><b>' + esc(o.itemsText) + ' (the rest)</b></div>' : '<div><span>Still to deliver</span><b>' + esc(o.itemsText) + '</b></div>'); return '<div class="card" style="margin:8px 0"><b>Deliveries (' + (o.status === 'Delivered' ? p.length + 1 : p.length) + ')</b><div class="items">' + rows.join('') + '</div></div>'; } function findAdminOrder(no) { return state.admin.orders.filter(function (o) { return o.orderNo === no; })[0]; }
 
   function orderDetail(no) {
     var o = findAdminOrder(no);
@@ -515,7 +515,7 @@
       '<div class="row"><h3>' + esc(o.orderNo) + '</h3><span class="space"></span>' + badge(o.status) + '</div>' +
       '<div class="cust">' + esc(o.customer) + '</div>' +
       itemsHtml(o) +
-      '<dl class="kv">' +
+      deliveriesHtml(o) + '<dl class="kv">' +
         kv('Phone', o.phone ? '<a class="link" href="tel:' + esc(o.phone) + '">' + esc(o.phone) + '</a>' : '') +
         kv('Address', esc(o.address)) +
         kv('Delivery date', esc(o.deliveryDate)) +
