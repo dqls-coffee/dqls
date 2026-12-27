@@ -1,7 +1,7 @@
 // DQLS service worker: keeps the app itself available offline.
 // When you change any app file, bump the version so phones pick up the new files.
-var VERSION = 'dqls-v17';
-var FILES = ['./', 'index.html', 'app.js', 'config.js', 'manifest.json', 'icon.svg'];
+var VERSION = 'dqls-v18';
+var FILES = ['./', 'index.html', 'app.js', 'config.js', 'manifest.json', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(FILES); }));
