@@ -455,7 +455,7 @@
         '<div class="stat"><b style="color:var(--red)">' + count(function (o) { return o.status === 'Failed'; }) + '</b><span>Failed</span></div>' +
       '</div>' +
       (function () {
-        var c = cashByDriver(orders, today);
+        if (state.user.role !== 'admin') return ''; var c = cashByDriver(orders, today);
         if (!c.all) return '';
         return '<div class="banner" style="margin:10px 0 0">💵 Cash collected today: <b>' + money(c.all) + '</b>' +
           Object.keys(c.byDriver).map(function (d) { return ' · ' + esc(d) + ': ' + money(c.byDriver[d]); }).join('') + '</div>';
